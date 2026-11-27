@@ -280,7 +280,7 @@
 
 <div class="app">
   <header class="fade-in">
-    <img class="logo" src="static/logo.webp" alt="Novix">
+    <img class="logo" src="logo.webp" alt="Novix">
     <div class="brand">
       <div class="wordmark">NOVIX</div>
       <div class="tagline">Stars <b>·</b> Premium <b>·</b> UZS</div>
@@ -388,6 +388,22 @@
 <script>
 const tg = window.Telegram?.WebApp;
 const inTelegram = !!(tg && tg.initData);
+// Статический режим (GitHub Pages): цены приходят в ?c=, заказ уходит боту через sendData
+const cfgParam = new URLSearchParams(location.search).get('c');
+const STATIC = !!cfgParam;
+const canSend = !!(tg && tg.platform && tg.platform !== 'unknown');
+function decodeCfg(c) {
+  let b = c.replace(/-/g, '+').replace(/_/g, '/');
+  b += '='.repeat((4 - b.length % 4) % 4);
+  const bytes = Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
+  const j = JSON.parse(new TextDecoder().decode(bytes));
+  return {
+    star_price: j.sp, stars_min: j.mn, stars_max: j.mx,
+    packs: j.pk.map(q => ({ qty: q, price: q * j.sp })),
+    premium: Object.entries(j.pr).map(([m, p]) => ({ months: +m, price: p })),
+    support: j.su, offer_url: j.of, payments: {},
+  };
+}
 if (tg) {
   tg.ready(); tg.expand();
   try { tg.setHeaderColor('#030403'); tg.setBackgroundColor('#030403'); tg.setBottomBarColor?.('#030403'); } catch (e) {}
@@ -561,6 +577,14 @@ const openLink = (url) => tg?.openLink ? tg.openLink(url) : window.open(url, '_b
 
 /* ---------- оформление заказа ---------- */
 $('#cta').onclick = async () => {
+  if (STATIC) {
+    if (!canSend) { toast('Оформление доступно только внутри Telegram'); return; }
+    haptic('medium');
+    tg.sendData(JSON.stringify({ a: 'order', p: state.tab, w: state.who,
+      q: state.tab === 'stars' ? state.qty : state.months,
+      r: state.who === 'friend' ? $('#username').value.trim() : '' }));
+    return;  // Telegram закроет приложение, бот пришлёт заказ с кнопками оплаты
+  }
   if (!inTelegram) { toast('Оформление доступно только внутри Telegram'); return; }
   const btn = $('#cta'), html = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = '<div class="spin"></div>';
@@ -597,6 +621,11 @@ $('#cta').onclick = async () => {
 const STATUS = { paid: 'В обработке', done: 'Выполнен', cancelled: 'Отменён', refunded: 'Возврат' };
 $('#ordersBtn').onclick = async () => {
   haptic();
+  if (STATIC) {
+    if (canSend) tg.sendData(JSON.stringify({ a: 'orders' }));
+    else toast('Откройте приложение в Telegram');
+    return;
+  }
   $('#ordersList').innerHTML = '<div class="empty">Загрузка…</div>';
   openSheet('#ordersSheet');
   if (!inTelegram) { $('#ordersList').innerHTML = '<div class="empty">Откройте приложение в Telegram</div>'; return; }
@@ -616,7 +645,7 @@ $('#ordersBtn').onclick = async () => {
 (async () => {
   renderMe();
   try {
-    state.cfg = await api('/api/config');
+    state.cfg = STATIC ? decodeCfg(cfgParam) : await api('/api/config');
   } catch (e) { toast('Не удалось загрузить цены'); return; }
   $('#limits').textContent = `от ${state.cfg.stars_min} до ${state.cfg.stars_max.toLocaleString('ru')}`;
   $('#supportLink').onclick = (e) => { e.preventDefault();
